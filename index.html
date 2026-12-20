@@ -143,13 +143,13 @@ $("photoIn").onchange=function(){
 
 function cur(){return items.filter(function(i){return i.id===lastId})[0]}
 $("lsave").onclick=function(){var it=cur();if(!it)return;it.title=$("lt").value.trim();it.author=$("la").value.trim();save();toast("Updated")};
-var CK="mediaCatalogue.cache.v1",cache={};try{cache=JSON.parse(localStorage.getItem(CK)||"{}")}catch(e){}
+var why=[],CK="mediaCatalogue.cache.v1",cache={};try{cache=JSON.parse(localStorage.getItem(CK)||"{}")}catch(e){}
 function status(m){$("lstat").textContent=m}
 function jget(u){return fetch(u,{headers:{"Accept":"application/json"}}).then(function(r){if(r.status===429)throw{code:"rate_limited"};if(!r.ok)throw{code:"http_"+r.status};return r.json()})}
 function lkBook(c){
   return jget("https://openlibrary.org/api/books?bibkeys=ISBN:"+c+"&format=json&jscmd=data").then(function(d){
     var b=d["ISBN:"+c];return b&&b.title?{title:b.title+(b.subtitle?": "+b.subtitle:""),author:(b.authors||[]).map(function(a){return a.name}).join(", "),type:"Book"}:null
-  }).catch(function(){return null}).then(function(r){
+  }).catch(function(e){why.push("Open Library: "+((e&&(e.code||e.message))||"error"));return null}).then(function(r){
     if(r)return r;
     return jget("https://www.googleapis.com/books/v1/volumes?q=isbn:"+c).then(function(d){var v=d.items&&d.items[0]&&d.items[0].volumeInfo;return v&&v.title?{title:v.title+(v.subtitle?": "+v.subtitle:""),author:(v.authors||[]).join(", "),type:"Book"}:null});
   });
@@ -159,10 +159,19 @@ function lkMusic(c){
     var r=d.releases&&d.releases[0];if(!r||!r.title)return null;
     var f=((r.media||[])[0]||{}).format||"";
     return{title:r.title,author:(r["artist-credit"]||[]).map(function(a){return a.name}).join(", "),type:/vinyl/i.test(f)?"Vinyl":/blu/i.test(f)?"Blu-ray":/dvd/i.test(f)?"DVD":"CD"};
-  }).catch(function(e){if(e&&e.code==="rate_limited")throw e;return null});
+  }).catch(function(e){if(e&&e.code==="rate_limited")throw e;why.push("MusicBrainz: "+((e&&(e.code||e.message))||"error"));return null});
+}
+function jgetProxy(u){
+  return jget(u).catch(function(e){
+    if(e&&e.code==="rate_limited")throw e;
+    return jget("https://api.allorigins.win/raw?url="+encodeURIComponent(u)).catch(function(e2){
+      if(e2&&e2.code==="rate_limited")throw e2;
+      return jget("https://corsproxy.io/?url="+encodeURIComponent(u));
+    });
+  });
 }
 function lkUpc(c){
-  return jget("https://api.upcitemdb.com/prod/trial/lookup?upc="+c).then(function(d){
+  return jgetProxy("https://api.upcitemdb.com/prod/trial/lookup?upc="+c).then(function(d){
     var i=d.items&&d.items[0];if(!i||!i.title)return null;
     var t=i.title,k=(i.category||"")+" "+t;
     var ty=/4k|uhd|ultra hd/i.test(k)?"4K UHD":/blu-?ray/i.test(k)?"Blu-ray":/dvd/i.test(k)?"DVD":/video game|playstation|xbox|nintendo|switch/i.test(k)?"Video Game":/vinyl|\blp\b/i.test(k)?"Vinyl":/\bcd\b|music/i.test(k)?"CD":/\bbook/i.test(k)?"Book":null;
@@ -175,7 +184,9 @@ function lookup(code){
   if(!c)return Promise.resolve(null);
   if(cache[c])return Promise.resolve(cache[c]);
   var isbn=/^(97[89]\d{10}|\d{9}[\dXx])$/.test(c);
+  why=[];
   var p=isbn?lkBook(c):lkMusic(c).then(function(r){return r||lkUpc(c)});
+  p=p.catch(function(e){why.push((isbn?"Google Books":"UPCitemdb")+": "+((e&&(e.code||e.message))||"error"));throw e});
   return p.then(function(r){if(r&&r.title){cache[c]=r;try{localStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}return r});
 }
 function apply(it,r){
@@ -197,7 +208,7 @@ function pump(){
     var ok=apply(it,o.r);
     if(o.e==="rate_limited")q=[];
     if(it.id===lastId){
-      status(ok?"✓ Filled in automatically":o.e==="rate_limited"?"Free lookup limit reached – retry later with “Look up missing” in the List tab.":o.e?"Couldn't reach the lookup services ("+o.e+"). They only work once the page is hosted on your own site. Type it in or retry from the List tab.":"No match found – type it in below.");
+      status(ok?"✓ Filled in automatically":o.e==="rate_limited"?"Free lookup limit reached – retry later with “Look up missing” in the List tab.":o.e?"Lookup failed – "+why.join("; ")+". Type it in or retry from the List tab.":"No match found – type it in below.");
       if(ok)toast("Found: "+it.title);
     }
     setTimeout(function(){busy=false;pump()},1100);
