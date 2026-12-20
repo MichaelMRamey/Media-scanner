@@ -54,6 +54,8 @@ input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:
     <button class="btn alt" id="photoBtn">📷 Scan from photo (works if live camera is blocked)</button>
     <input type="file" id="photoIn" accept="image/*" capture="environment" class="hide">
     <div id="fr" class="hide"></div>
+    <label for="manCode">Or type an ISBN / barcode number</label>
+    <div class="row"><input id="manCode" placeholder="ISBN-10 or ISBN-13" autocomplete="off"><button class="btn alt" id="manBtn" style="margin-top:0;flex:0 0 32%">Add</button></div>
   </div>
   <div class="card hide" id="last">
     <div class="hint">Last scan: <span id="lastCode"></span></div>
@@ -110,7 +112,16 @@ function tab(n){["scan","add","list"].forEach(function(k){$("v-"+k).classList.to
 function guess(code){/* ISBN-13 starting 978/979 => book */ return /^97[89]/.test(code)?"Book":null}
 function addItem(o){o.id=Date.now().toString(36)+Math.random().toString(36).slice(2,5);o.added=new Date().toISOString().slice(0,10);items.unshift(o);save();$("cnt").textContent=items.length;return o}
 
+function isbn10to13(s){var b="978"+s.slice(0,9),t=0;for(var i=0;i<12;i++)t+=(+b[i])*(i%2?3:1);return b+((10-t%10)%10)}
+function isbn10ok(s){var t=0;for(var i=0;i<9;i++)t+=(+s[i])*(10-i);t+=(s[9]==="X"?10:+s[9]);return t%11===0}
+function normCode(raw){var s=String(raw).replace(/[\s-]/g,"").toUpperCase();
+  if(/^\d{9}[\dX]$/.test(s))return isbn10ok(s)?{code:isbn10to13(s)}:{err:"That ISBN-10 has an invalid check digit – recheck the number."};
+  if(/^\d{13}$/.test(s)&&!gs1ok(s))return{err:"That 13-digit number has an invalid check digit – recheck it."};
+  return{code:s}}
+function fmt(){var F=window.Html5QrcodeSupportedFormats;return F?{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A],verbose:false}:{verbose:false}}
+function gs1ok(c){if(!/^\d+$/.test(c)||[8,12,13].indexOf(c.length)<0)return true;var s=0,n=c.length-1;for(var i=0;i<n;i++){s+=(+c[n-1-i])*(i%2===0?3:1)}return (10-s%10)%10===+c[n]}
 function onScan(code){
+  if(!gs1ok(code))return;
   var now=Date.now();if(code===lastCode&&now-lastAt<4000){return}
   lastCode=code;lastAt=now;
   var g=guess(code),type=g||$("scanType").value;
@@ -125,19 +136,22 @@ function onScan(code){
 }
 function startCam(){
   if(running||!window.Html5Qrcode){if(!window.Html5Qrcode)toast("Scanner failed to load");return}
-  scanner=new Html5Qrcode("reader");
+  scanner=new Html5Qrcode("reader",fmt());
   scanner.start({facingMode:"environment"},{fps:10,qrbox:function(w,h){return{width:Math.floor(w*0.85),height:Math.floor(h*0.45)}}},onScan,function(){})
    .then(function(){running=true;$("camBtn").textContent="Stop camera";$("camMsg").textContent="Scanning… keep going, each barcode is saved instantly."})
    .catch(function(e){running=false;$("camMsg").textContent="Live camera is blocked in this view ("+(e&&e.name||e)+"). Tap “Scan from photo” below to take a picture of the barcode with your phone’s camera app, or use the Add tab."});
 }
 function stopCam(){if(scanner&&running){scanner.stop().then(function(){scanner.clear()}).catch(function(){});running=false;$("camBtn").textContent="Start camera"}}
 $("camBtn").onclick=function(){running?stopCam():startCam()};
+function submitCode(raw){var n=normCode(raw);if(n.err){toast(n.err);return false}if(!n.code)return false;lastCode="";lastAt=0;onScan(n.code);return true}
+$("manBtn").onclick=function(){if(submitCode($("manCode").value))$("manCode").value=""};
+$("manCode").onkeydown=function(e){if(e.key==="Enter")$("manBtn").click()};
 $("photoBtn").onclick=function(){$("photoIn").click()};
 $("photoIn").onchange=function(){
   var f=this.files&&this.files[0];this.value="";if(!f)return;
   if(!window.Html5Qrcode){toast("Scanner failed to load");return}
   toast("Reading barcode…");
-  var h=new Html5Qrcode("fr");
+  var h=new Html5Qrcode("fr",fmt());
   h.scanFile(f,false).then(function(code){lastAt=0;lastCode="";onScan(code);h.clear()}).catch(function(){toast("No barcode found – retake closer and level, or use Add");try{h.clear()}catch(e){}});
 };
 
@@ -145,6 +159,8 @@ function cur(){return items.filter(function(i){return i.id===lastId})[0]}
 $("lsave").onclick=function(){var it=cur();if(!it)return;it.title=$("lt").value.trim();it.author=$("la").value.trim();save();toast("Updated")};
 var why=[],CK="mediaCatalogue.cache.v1",cache={};try{cache=JSON.parse(localStorage.getItem(CK)||"{}")}catch(e){}
 function status(m){$("lstat").textContent=m}
+function nice(e){var k=(e&&(e.code||e.message))||"error";return k==="http_503"||k==="rate_limited"?"busy, try again later":k==="http_401"||k==="http_403"?"blocked":k}
+function hint(it){return it.type==="Book"&&!/^97[89]/.test(it.code)?" That isn't an ISBN – book ISBN barcodes start with 978 or 979 (usually on the back cover). If it's a DVD or other media, change the Scanning type.":""}
 function jget(u){return fetch(u,{headers:{"Accept":"application/json"}}).then(function(r){if(r.status===429)throw{code:"rate_limited"};if(!r.ok)throw{code:"http_"+r.status};return r.json()})}
 function lkBook(c){
   return jget("https://openlibrary.org/api/books?bibkeys=ISBN:"+c+"&format=json&jscmd=data").then(function(d){
@@ -166,7 +182,7 @@ function jgetProxy(u){
     if(e&&e.code==="rate_limited")throw e;
     return jget("https://api.allorigins.win/raw?url="+encodeURIComponent(u)).catch(function(e2){
       if(e2&&e2.code==="rate_limited")throw e2;
-      return jget("https://corsproxy.io/?url="+encodeURIComponent(u));
+      return jget("https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u));
     });
   });
 }
@@ -179,14 +195,16 @@ function lkUpc(c){
     return{title:t,author:i.brand||"",type:ty};
   });
 }
-function lookup(code){
+function lookup(code,ty){
   var c=String(code).replace(/[^0-9Xx]/g,"");
+  if(/^\d{9}[\dXx]$/.test(c)&&isbn10ok(c.toUpperCase()))c=isbn10to13(c.slice(0,9));
   if(!c)return Promise.resolve(null);
   if(cache[c])return Promise.resolve(cache[c]);
   var isbn=/^(97[89]\d{10}|\d{9}[\dXx])$/.test(c);
   why=[];
-  var p=isbn?lkBook(c):lkMusic(c).then(function(r){return r||lkUpc(c)});
-  p=p.catch(function(e){why.push((isbn?"Google Books":"UPCitemdb")+": "+((e&&(e.code||e.message))||"error"));throw e});
+  var music=/^(CD|Vinyl)$/.test(ty);
+  var p=isbn?lkBook(c):music?lkMusic(c).then(function(r){return r||lkUpc(c)}):lkUpc(c).catch(function(e){if(e&&e.code==="rate_limited")throw e;why.push("UPCitemdb: "+nice(e));return null}).then(function(r){return r||lkMusic(c)});
+  p=p.catch(function(e){if(isbn)why.push("Google Books: "+nice(e));else if(music)why.push("UPCitemdb: "+nice(e));throw e});
   return p.then(function(r){if(r&&r.title){cache[c]=r;try{localStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}return r});
 }
 function apply(it,r){
@@ -204,11 +222,11 @@ function enqueue(it){if(!it||!it.code||q.indexOf(it)>-1)return;q.push(it);pump()
 function pump(){
   if(busy||!q.length)return;busy=true;var it=q.shift();
   if(it.id===lastId)status("Looking up title & author…");
-  lookup(it.code).then(function(r){return{r:r}},function(e){return{e:(e&&e.code)||"network"}}).then(function(o){
+  lookup(it.code,it.type).then(function(r){return{r:r}},function(e){return{e:(e&&e.code)||"network"}}).then(function(o){
     var ok=apply(it,o.r);
     if(o.e==="rate_limited")q=[];
     if(it.id===lastId){
-      status(ok?"✓ Filled in automatically":o.e==="rate_limited"?"Free lookup limit reached – retry later with “Look up missing” in the List tab.":o.e?"Lookup failed – "+why.join("; ")+". Type it in or retry from the List tab.":"No match found – type it in below.");
+      status(ok?"✓ Filled in automatically":o.e==="rate_limited"?"Free lookup limit reached – retry later with “Look up missing” in the List tab.":o.e?"Lookup failed – "+why.join("; ")+"."+hint(it)+" Type it in or retry from the List tab.":"No match found – type it in below."+hint(it));
       if(ok)toast("Found: "+it.title);
     }
     setTimeout(function(){busy=false;pump()},1100);
@@ -220,7 +238,7 @@ $("miss").onclick=function(){var n=0;items.forEach(function(i){if(i.code&&!i.tit
 
 $("madd").onclick=function(){
   var t=$("mt").value.trim();if(!t){toast("Enter a title");$("mt").focus();return}
-  addItem({title:t,author:$("ma").value.trim(),type:$("mtype").value,code:$("mc").value.trim()});
+  addItem({title:t,author:$("ma").value.trim(),type:$("mtype").value,code:(normCode($("mc").value).code||$("mc").value.trim())});
   $("mt").value="";$("ma").value="";$("mc").value="";$("mt").focus();toast("Added “"+t+"”");
 };
 
