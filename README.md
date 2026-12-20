@@ -6,9 +6,10 @@ a CSV file. Your catalogue is stored locally in your browser.
 
 ## GitHub Pages
 
-The site is deployed from the repository root with GitHub Actions. After the
-Pages workflow is enabled and a change is pushed to `main`, it will be available
-at <https://michaelmramey.github.io/Media-scanner/>.
+The site is deployed from the repository root with GitHub Actions. In the
+repository's **Settings → Pages**, set the build and deployment source to
+**GitHub Actions**. Then push a change to `main`; the site will be available at
+<https://michaelmramey.github.io/Media-scanner/>.
 
 To redeploy manually, run **Deploy to GitHub Pages** from the repository's
 Actions tab.
