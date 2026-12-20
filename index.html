@@ -50,12 +50,17 @@ input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:
     <select id="scanType" class="typeSel"></select>
     <div style="margin-top:10px"><div id="reader"></div></div>
     <p class="hint" id="camMsg">Point at a barcode. Each scan is saved automatically.</p>
+    <div id="camCtl" class="hide">
+      <div id="lensBox"><label for="lens">Camera lens (try the ultra-wide one for close-ups)</label><select id="lens"></select></div>
+      <div id="zoomBox" class="hide"><label for="zoom">Zoom (zoom in, then hold the item farther away)</label><input type="range" id="zoom"></div>
+      <p class="hint">Hold the item about 15–25 cm away and tap the video to refocus.</p>
+    </div>
     <button class="btn" id="camBtn">Start camera</button>
     <button class="btn alt" id="photoBtn">📷 Scan from photo (works if live camera is blocked)</button>
     <input type="file" id="photoIn" accept="image/*" capture="environment" class="hide">
     <div id="fr" class="hide"></div>
     <label for="manCode">Or type an ISBN / barcode number</label>
-    <div class="row"><input id="manCode" placeholder="ISBN-10 or ISBN-13" autocomplete="off"><button class="btn alt" id="manBtn" style="margin-top:0;flex:0 0 32%">Add</button></div>
+    <div class="row"><input id="manCode" inputmode="numeric" enterkeyhint="done" placeholder="ISBN-10 or ISBN-13" autocomplete="off"><button class="btn alt" id="manX" style="margin-top:0;flex:0 0 14%" aria-label="Type X">X</button><button class="btn alt" id="manBtn" style="margin-top:0;flex:0 0 28%">Add</button></div>
   </div>
   <div class="card hide" id="last">
     <div class="hint">Last scan: <span id="lastCode"></span></div>
@@ -120,8 +125,17 @@ function normCode(raw){var s=String(raw).replace(/[\s-]/g,"").toUpperCase();
   return{code:s}}
 function fmt(){var F=window.Html5QrcodeSupportedFormats;return F?{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A],verbose:false}:{verbose:false}}
 function gs1ok(c){if(!/^\d+$/.test(c)||[8,12,13].indexOf(c.length)<0)return true;var s=0,n=c.length-1;for(var i=0;i<n;i++){s+=(+c[n-1-i])*(i%2===0?3:1)}return (10-s%10)%10===+c[n]}
+var votes={},voteT=0;
 function onScan(code){
   if(!gs1ok(code))return;
+  var n=Date.now();if(n-voteT>1500)votes={};voteT=n;
+  votes[code]=(votes[code]||0)+1;
+  if(votes[code]>=3){votes={};accept(code)}
+}
+var warnAt=0;
+function accept(code,force){
+  if(!gs1ok(code))return;
+  if(!force&&$("scanType").value==="Book"&&/^\d{13}$/.test(code)&&!/^97[89]/.test(code)){var w=Date.now();if(w-warnAt>3000){warnAt=w;toast("Ignored "+code+" – not an ISBN. Aim at the 978/979 barcode, or change Scanning type.")}return}
   var now=Date.now();if(code===lastCode&&now-lastAt<4000){return}
   lastCode=code;lastAt=now;
   var g=guess(code),type=g||$("scanType").value;
@@ -134,16 +148,48 @@ function onScan(code){
   toast(dup?"Scanned again (duplicate)":"Saved "+code);
   autoLookup(it);
 }
+var camId=null;
+function trk(){var v=document.querySelector("#reader video");return v&&v.srcObject&&v.srcObject.getVideoTracks&&v.srcObject.getVideoTracks()[0]}
+function caps(t){try{return t.getCapabilities?t.getCapabilities():{}}catch(e){return{}}}
+function focusCont(){var t=trk();if(!t)return;var c=caps(t);if(c.focusMode&&c.focusMode.indexOf("continuous")>-1)t.applyConstraints({advanced:[{focusMode:"continuous"}]}).catch(function(){})}
+function tapFocus(){var t=trk();if(!t)return;var c=caps(t);if(c.focusMode&&c.focusMode.indexOf("single-shot")>-1)t.applyConstraints({advanced:[{focusMode:"single-shot"}]}).then(function(){setTimeout(focusCont,1200)}).catch(function(){});else focusCont();toast("Refocusing…")}
+function setupCtl(){
+  var t=trk();if(!t)return;
+  var c=caps(t),s=t.getSettings?t.getSettings():{},z=$("zoom"),zb=$("zoomBox");
+  $("camCtl").classList.remove("hide");
+  if(c.zoom&&c.zoom.max>c.zoom.min){zb.classList.remove("hide");z.min=c.zoom.min;z.max=c.zoom.max;z.step=c.zoom.step||0.1;z.value=s.zoom||c.zoom.min;z.oninput=function(){t.applyConstraints({advanced:[{zoom:+z.value}]}).catch(function(){})}}else zb.classList.add("hide");
+  Html5Qrcode.getCameras().then(function(cs){
+    var sel=$("lens");sel.textContent="";
+    cs=cs.filter(function(x){return !/front|user|facetime|selfie/i.test(x.label)});
+    cs.forEach(function(x,i){var o=document.createElement("option");o.value=x.id;o.textContent=x.label||("Camera "+(i+1));sel.appendChild(o)});
+    if(s.deviceId)sel.value=s.deviceId;
+    $("lensBox").classList.toggle("hide",cs.length<2);
+    sel.onchange=function(){camId=sel.value;stopCam(function(){startCam()})};
+  }).catch(function(){});
+}
 function startCam(){
   if(running||!window.Html5Qrcode){if(!window.Html5Qrcode)toast("Scanner failed to load");return}
+  var cfg={fps:10,qrbox:function(w,h){return{width:Math.floor(w*0.85),height:Math.floor(h*0.45)}}};
+  var vc=camId?{deviceId:{exact:camId}}:{facingMode:"environment"};
+  vc.width={ideal:1920};vc.height={ideal:1080};cfg.videoConstraints=vc;
+  var src=function(){return camId||{facingMode:"environment"}};
+  function ok(){running=true;$("camBtn").textContent="Stop camera";$("camMsg").textContent="Scanning… tap the video to refocus. Each barcode is saved instantly.";setTimeout(function(){focusCont();setupCtl()},500)}
+  function fail(e){running=false;$("camMsg").textContent="Live camera is blocked in this view ("+(e&&e.name||e)+"). Tap “Scan from photo” below to take a picture of the barcode with your phone’s camera app, or use the Add tab."}
   scanner=new Html5Qrcode("reader",fmt());
-  scanner.start({facingMode:"environment"},{fps:10,qrbox:function(w,h){return{width:Math.floor(w*0.85),height:Math.floor(h*0.45)}}},onScan,function(){})
-   .then(function(){running=true;$("camBtn").textContent="Stop camera";$("camMsg").textContent="Scanning… keep going, each barcode is saved instantly."})
-   .catch(function(e){running=false;$("camMsg").textContent="Live camera is blocked in this view ("+(e&&e.name||e)+"). Tap “Scan from photo” below to take a picture of the barcode with your phone’s camera app, or use the Add tab."});
+  scanner.start(src(),cfg,onScan,function(){}).then(ok).catch(function(){
+    delete cfg.videoConstraints;scanner=new Html5Qrcode("reader",fmt());
+    return scanner.start(src(),cfg,onScan,function(){}).then(ok);
+  }).catch(fail);
 }
-function stopCam(){if(scanner&&running){scanner.stop().then(function(){scanner.clear()}).catch(function(){});running=false;$("camBtn").textContent="Start camera"}}
+function stopCam(cb){
+  if(scanner&&running){running=false;$("camBtn").textContent="Start camera";$("camCtl").classList.add("hide");
+    scanner.stop().then(function(){scanner.clear()}).catch(function(){}).then(function(){if(cb)cb()})}
+  else if(cb)cb();
+}
+$("reader").onclick=tapFocus;
 $("camBtn").onclick=function(){running?stopCam():startCam()};
-function submitCode(raw){var n=normCode(raw);if(n.err){toast(n.err);return false}if(!n.code)return false;lastCode="";lastAt=0;onScan(n.code);return true}
+function submitCode(raw){var n=normCode(raw);if(n.err){toast(n.err);return false}if(!n.code)return false;lastCode="";lastAt=0;accept(n.code,true);return true}
+$("manX").onclick=function(){var i=$("manCode");i.value+="X";i.focus()};
 $("manBtn").onclick=function(){if(submitCode($("manCode").value))$("manCode").value=""};
 $("manCode").onkeydown=function(e){if(e.key==="Enter")$("manBtn").click()};
 $("photoBtn").onclick=function(){$("photoIn").click()};
@@ -152,7 +198,7 @@ $("photoIn").onchange=function(){
   if(!window.Html5Qrcode){toast("Scanner failed to load");return}
   toast("Reading barcode…");
   var h=new Html5Qrcode("fr",fmt());
-  h.scanFile(f,false).then(function(code){lastAt=0;lastCode="";onScan(code);h.clear()}).catch(function(){toast("No barcode found – retake closer and level, or use Add");try{h.clear()}catch(e){}});
+  h.scanFile(f,false).then(function(code){lastAt=0;lastCode="";accept(code);h.clear()}).catch(function(){toast("No barcode found – retake closer and level, or use Add");try{h.clear()}catch(e){}});
 };
 
 function cur(){return items.filter(function(i){return i.id===lastId})[0]}
