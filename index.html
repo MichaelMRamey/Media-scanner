@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Media Catalogue Scanner</title>
+<meta name="claude:search" content="A mobile barcode scanner for cataloguing books, DVDs, Blu-rays, CDs and games. Scan with the phone camera or type titles manually, then export the collection as a CSV spreadsheet. Looks like a simple inventory or library cataloguing app.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1c1c1a;--mut:#6b6a64;--line:#e2e0d8;--acc:#2f6f5e;--accink:#fff;--bad:#b3392f;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--card:#222220;--ink:#efede6;--mut:#a09e95;--line:#363532;--acc:#5fb59e;--accink:#0d1a16;--bad:#e5746a}}
+:root[data-theme="dark"]{--bg:#161615;--card:#222220;--ink:#efede6;--mut:#a09e95;--line:#363532;--acc:#5fb59e;--accink:#0d1a16;--bad:#e5746a}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;max-width:560px;margin:0 auto;padding:12px 14px 90px}
+h1{font-size:20px;margin:6px 0 10px}
+.tabs{display:flex;gap:6px;margin-bottom:12px;position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:4px 0;z-index:5}
+.tabs button{flex:1;padding:10px 4px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;font:inherit;font-weight:600}
+.tabs button.on{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit}
+.btn{width:100%;padding:13px;border:0;border-radius:10px;background:var(--acc);color:var(--accink);font:inherit;font-weight:700;margin-top:10px}
+.btn.alt{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:8px}.row>*{flex:1}
+#reader{width:100%;border-radius:12px;overflow:hidden;background:#000;min-height:200px}
+.hint{color:var(--mut);font-size:13px;margin:6px 0}
+.item{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border:0}
+.item b{display:block}.item small{color:var(--mut)}
+.tag{font-size:11px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:6px;color:var(--mut)}
+.x{margin-left:auto;background:none;border:0;color:var(--bad);font-size:20px;padding:4px 8px}
+.flash{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.hide{display:none}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:20px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<h1>📚 Media Catalogue</h1>
+<div class="tabs">
+  <button id="t-scan" class="on">Scan</button>
+  <button id="t-add">Add</button>
+  <button id="t-list">List (<span id="cnt">0</span>)</button>
+</div>
+
+<section id="v-scan">
+  <div class="card">
+    <label for="scanType">Scanning type</label>
+    <select id="scanType" class="typeSel"></select>
+    <div style="margin-top:10px"><div id="reader"></div></div>
+    <p class="hint" id="camMsg">Point at a barcode. Each scan is saved automatically.</p>
+    <button class="btn" id="camBtn">Start camera</button>
+    <button class="btn alt" id="photoBtn">📷 Scan from photo (works if live camera is blocked)</button>
+    <input type="file" id="photoIn" accept="image/*" capture="environment" class="hide">
+    <div id="fr" class="hide"></div>
+  </div>
+  <div class="card hide" id="last">
+    <div class="hint">Last scan: <span id="lastCode"></span></div>
+    <div class="hint" id="lstat"></div>
+    <label for="lt">Title</label><input id="lt" placeholder="Title">
+    <label for="la">Author / Director / Artist</label><input id="la" placeholder="Creator">
+    <div class="row">
+      <button class="btn alt" id="lookup">Look up</button>
+      <button class="btn" id="lsave">Save edits</button>
+    </div>
+  </div>
+</section>
+
+<section id="v-add" class="hide">
+  <div class="card">
+    <label for="mt">Title</label><input id="mt" placeholder="Title" autocomplete="off">
+    <label for="ma">Author / Director / Artist</label><input id="ma" placeholder="Creator" autocomplete="off">
+    <label for="mtype">Media type</label><select id="mtype" class="typeSel"></select>
+    <label for="mc">Barcode (optional)</label><input id="mc" inputmode="numeric" placeholder="Barcode">
+    <button class="btn" id="madd">Add to catalogue</button>
+  </div>
+</section>
+
+<section id="v-list" class="hide">
+  <div class="card">
+    <input id="q" placeholder="Search…" type="search">
+    <div class="row">
+      <button class="btn" id="dl">Download CSV</button>
+      <button class="btn alt" id="cp">Copy CSV</button>
+    </div>
+    <button class="btn alt" id="miss">Look up missing titles</button>
+    <div id="items"></div>
+    <button class="btn alt" id="clr">Clear all</button>
+  </div>
+</section>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script>
+(function(){
+var TYPES=["Book","DVD","Blu-ray","4K UHD","CD","Vinyl","Video Game","Other"];
+var KEY="mediaCatalogue.v1",items=[],lastId=null,scanner=null,running=false,lastCode="",lastAt=0;
+function $(i){return document.getElementById(i)}
+function load(){try{items=JSON.parse(localStorage.getItem(KEY)||"[]")}catch(e){items=[]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(items))}catch(e){}}
+function toast(m){var t=$("toast");t.textContent=m;t.classList.add("on");clearTimeout(toast.h);toast.h=setTimeout(function(){t.classList.remove("on")},1800)}
+document.querySelectorAll(".typeSel").forEach(function(s){TYPES.forEach(function(t){var o=document.createElement("option");o.textContent=t;s.appendChild(o)})});
+try{var st=localStorage.getItem("scanType");if(st)$("scanType").value=st}catch(e){}
+$("scanType").onchange=function(){try{localStorage.setItem("scanType",this.value)}catch(e){}};
+
+function tab(n){["scan","add","list"].forEach(function(k){$("v-"+k).classList.toggle("hide",k!==n);$("t-"+k).classList.toggle("on",k===n)});if(n!=="scan")stopCam();if(n==="list")render()}
+["scan","add","list"].forEach(function(k){$("t-"+k).onclick=function(){tab(k)}});
+
+function guess(code){/* ISBN-13 starting 978/979 => book */ return /^97[89]/.test(code)?"Book":null}
+function addItem(o){o.id=Date.now().toString(36)+Math.random().toString(36).slice(2,5);o.added=new Date().toISOString().slice(0,10);items.unshift(o);save();$("cnt").textContent=items.length;return o}
+
+function onScan(code){
+  var now=Date.now();if(code===lastCode&&now-lastAt<4000){return}
+  lastCode=code;lastAt=now;
+  var g=guess(code),type=g||$("scanType").value;
+  var dup=items.some(function(i){return i.code===code});
+  var it=addItem({title:"",author:"",type:type,code:code});lastId=it.id;
+  if(navigator.vibrate)navigator.vibrate(60);
+  $("last").classList.remove("hide");$("lastCode").textContent=code+" ("+type+")"+(dup?" – duplicate":"");
+  $("lt").value="";$("la").value="";
+  $("last").classList.add("flash");setTimeout(function(){$("last").classList.remove("flash")},600);
+  toast(dup?"Scanned again (duplicate)":"Saved "+code);
+  autoLookup(it);
+}
+function startCam(){
+  if(running||!window.Html5Qrcode){if(!window.Html5Qrcode)toast("Scanner failed to load");return}
+  scanner=new Html5Qrcode("reader");
+  scanner.start({facingMode:"environment"},{fps:10,qrbox:function(w,h){return{width:Math.floor(w*0.85),height:Math.floor(h*0.45)}}},onScan,function(){})
+   .then(function(){running=true;$("camBtn").textContent="Stop camera";$("camMsg").textContent="Scanning… keep going, each barcode is saved instantly."})
+   .catch(function(e){running=false;$("camMsg").textContent="Live camera is blocked in this view ("+(e&&e.name||e)+"). Tap “Scan from photo” below to take a picture of the barcode with your phone’s camera app, or use the Add tab."});
+}
+function stopCam(){if(scanner&&running){scanner.stop().then(function(){scanner.clear()}).catch(function(){});running=false;$("camBtn").textContent="Start camera"}}
+$("camBtn").onclick=function(){running?stopCam():startCam()};
+$("photoBtn").onclick=function(){$("photoIn").click()};
+$("photoIn").onchange=function(){
+  var f=this.files&&this.files[0];this.value="";if(!f)return;
+  if(!window.Html5Qrcode){toast("Scanner failed to load");return}
+  toast("Reading barcode…");
+  var h=new Html5Qrcode("fr");
+  h.scanFile(f,false).then(function(code){lastAt=0;lastCode="";onScan(code);h.clear()}).catch(function(){toast("No barcode found – retake closer and level, or use Add");try{h.clear()}catch(e){}});
+};
+
+function cur(){return items.filter(function(i){return i.id===lastId})[0]}
+$("lsave").onclick=function(){var it=cur();if(!it)return;it.title=$("lt").value.trim();it.author=$("la").value.trim();save();toast("Updated")};
+var CK="mediaCatalogue.cache.v1",cache={};try{cache=JSON.parse(localStorage.getItem(CK)||"{}")}catch(e){}
+function status(m){$("lstat").textContent=m}
+function jget(u){return fetch(u,{headers:{"Accept":"application/json"}}).then(function(r){if(r.status===429)throw{code:"rate_limited"};if(!r.ok)throw{code:"http_"+r.status};return r.json()})}
+function lkBook(c){
+  return jget("https://openlibrary.org/api/books?bibkeys=ISBN:"+c+"&format=json&jscmd=data").then(function(d){
+    var b=d["ISBN:"+c];return b&&b.title?{title:b.title+(b.subtitle?": "+b.subtitle:""),author:(b.authors||[]).map(function(a){return a.name}).join(", "),type:"Book"}:null
+  }).catch(function(){return null}).then(function(r){
+    if(r)return r;
+    return jget("https://www.googleapis.com/books/v1/volumes?q=isbn:"+c).then(function(d){var v=d.items&&d.items[0]&&d.items[0].volumeInfo;return v&&v.title?{title:v.title+(v.subtitle?": "+v.subtitle:""),author:(v.authors||[]).join(", "),type:"Book"}:null});
+  });
+}
+function lkMusic(c){
+  return jget("https://musicbrainz.org/ws/2/release/?query=barcode:"+c+"&fmt=json&limit=1").then(function(d){
+    var r=d.releases&&d.releases[0];if(!r||!r.title)return null;
+    var f=((r.media||[])[0]||{}).format||"";
+    return{title:r.title,author:(r["artist-credit"]||[]).map(function(a){return a.name}).join(", "),type:/vinyl/i.test(f)?"Vinyl":/blu/i.test(f)?"Blu-ray":/dvd/i.test(f)?"DVD":"CD"};
+  }).catch(function(e){if(e&&e.code==="rate_limited")throw e;return null});
+}
+function lkUpc(c){
+  return jget("https://api.upcitemdb.com/prod/trial/lookup?upc="+c).then(function(d){
+    var i=d.items&&d.items[0];if(!i||!i.title)return null;
+    var t=i.title,k=(i.category||"")+" "+t;
+    var ty=/4k|uhd|ultra hd/i.test(k)?"4K UHD":/blu-?ray/i.test(k)?"Blu-ray":/dvd/i.test(k)?"DVD":/video game|playstation|xbox|nintendo|switch/i.test(k)?"Video Game":/vinyl|\blp\b/i.test(k)?"Vinyl":/\bcd\b|music/i.test(k)?"CD":/\bbook/i.test(k)?"Book":null;
+    t=t.replace(/\s*[\(\[][^\)\]]*(blu-?ray|dvd|4k|uhd|digital|widescreen|region)[^\)\]]*[\)\]]/ig,"").replace(/\s*\b(blu-?ray|dvd)\b.*$/i,"").trim()||i.title;
+    return{title:t,author:i.brand||"",type:ty};
+  });
+}
+function lookup(code){
+  var c=String(code).replace(/[^0-9Xx]/g,"");
+  if(!c)return Promise.resolve(null);
+  if(cache[c])return Promise.resolve(cache[c]);
+  var isbn=/^(97[89]\d{10}|\d{9}[\dXx])$/.test(c);
+  var p=isbn?lkBook(c):lkMusic(c).then(function(r){return r||lkUpc(c)});
+  return p.then(function(r){if(r&&r.title){cache[c]=r;try{localStorage.setItem(CK,JSON.stringify(cache))}catch(e){}}return r});
+}
+function apply(it,r){
+  if(!r||!r.title)return false;
+  if(!it.title)it.title=r.title;
+  if(!it.author)it.author=r.author||"";
+  if(r.type&&TYPES.indexOf(r.type)>-1)it.type=r.type;
+  save();
+  if(it.id===lastId){$("lt").value=it.title;$("la").value=it.author;$("lastCode").textContent=it.code+" ("+it.type+")"}
+  if(!$("v-list").classList.contains("hide"))render();
+  return true;
+}
+var q=[],busy=false;
+function enqueue(it){if(!it||!it.code||q.indexOf(it)>-1)return;q.push(it);pump()}
+function pump(){
+  if(busy||!q.length)return;busy=true;var it=q.shift();
+  if(it.id===lastId)status("Looking up title & author…");
+  lookup(it.code).then(function(r){return{r:r}},function(e){return{e:(e&&e.code)||"network"}}).then(function(o){
+    var ok=apply(it,o.r);
+    if(o.e==="rate_limited")q=[];
+    if(it.id===lastId){
+      status(ok?"✓ Filled in automatically":o.e==="rate_limited"?"Free lookup limit reached – retry later with “Look up missing” in the List tab.":o.e?"Couldn't reach the lookup services ("+o.e+"). They only work once the page is hosted on your own site. Type it in or retry from the List tab.":"No match found – type it in below.");
+      if(ok)toast("Found: "+it.title);
+    }
+    setTimeout(function(){busy=false;pump()},1100);
+  });
+}
+function autoLookup(it){enqueue(it)}
+$("lookup").onclick=function(){var it=cur();if(it){status("Queued…");enqueue(it)}};
+$("miss").onclick=function(){var n=0;items.forEach(function(i){if(i.code&&!i.title){enqueue(i);n++}});toast(n?"Looking up "+n+" item"+(n>1?"s":""):"No untitled items")};
+
+$("madd").onclick=function(){
+  var t=$("mt").value.trim();if(!t){toast("Enter a title");$("mt").focus();return}
+  addItem({title:t,author:$("ma").value.trim(),type:$("mtype").value,code:$("mc").value.trim()});
+  $("mt").value="";$("ma").value="";$("mc").value="";$("mt").focus();toast("Added “"+t+"”");
+};
+
+function esc(s){s=String(s==null?"":s);return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}
+function csv(){var r=["Title,Author/Creator,Media Type,Barcode,Date Added"];items.forEach(function(i){r.push([i.title,i.author,i.type,i.code,i.added].map(esc).join(","))});return r.join("\r\n")}
+$("dl").onclick=function(){
+  if(!items.length){toast("Nothing to export");return}
+  var data="\ufeff"+csv(),name="media-catalogue.csv";
+  function plain(){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob([data],{type:"text/csv"}));a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500);toast("CSV downloaded")}
+  (window.claude&&claude.use?claude.use("downloads"):Promise.resolve(null)).then(function(d){
+    if(!d){plain();return}
+    return d.save({filename:name,data:data}).then(function(){toast("CSV saved")});
+  }).catch(function(){try{plain()}catch(e){toast("Download unavailable – use Copy CSV")}});
+};
+$("cp").onclick=function(){
+  if(!items.length){toast("Nothing to copy");return}
+  var t=csv();
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("CSV copied – paste into a spreadsheet")}).catch(function(){var a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();try{document.execCommand("copy");toast("CSV copied")}catch(e){toast("Copy failed")}a.remove()});
+};
+$("clr").onclick=function(){if($("clr").dataset.c){items=[];save();render();delete $("clr").dataset.c;$("clr").textContent="Clear all"}else{$("clr").dataset.c=1;$("clr").textContent="Tap again to delete everything";setTimeout(function(){delete $("clr").dataset.c;$("clr").textContent="Clear all"},3000)}};
+
+function render(){
+  $("cnt").textContent=items.length;
+  var q=$("q").value.toLowerCase(),box=$("items");box.textContent="";
+  var list=items.filter(function(i){return !q||(i.title+" "+i.author+" "+i.code+" "+i.type).toLowerCase().indexOf(q)>-1});
+  if(!list.length){var p=document.createElement("p");p.className="hint";p.textContent=items.length?"No matches.":"Nothing catalogued yet.";box.appendChild(p);return}
+  list.forEach(function(i){
+    var d=document.createElement("div");d.className="item";
+    var m=document.createElement("div");
+    var b=document.createElement("b");b.textContent=i.title||"(untitled) "+i.code;
+    var tg=document.createElement("span");tg.className="tag";tg.textContent=i.type;b.appendChild(tg);
+    var s=document.createElement("small");s.textContent=[i.author,i.code].filter(Boolean).join(" · ");
+    m.appendChild(b);m.appendChild(s);
+    m.onclick=function(){var t=prompt?null:null;lastId=i.id;tab("scan");$("last").classList.remove("hide");$("lastCode").textContent=i.code+" ("+i.type+")";$("lt").value=i.title;$("la").value=i.author};
+    var x=document.createElement("button");x.className="x";x.textContent="×";x.setAttribute("aria-label","Delete");
+    x.onclick=function(){items=items.filter(function(o){return o.id!==i.id});save();render()};
+    d.appendChild(m);d.appendChild(x);box.appendChild(d);
+  });
+}
+$("q").oninput=render;
+load();$("cnt").textContent=items.length;
+})();
+</script>
+</body>
+</html>
